@@ -73,6 +73,17 @@
        padding:10px 20px;border-radius:999px;font-size:15px;font-weight:800;color:var(--ink);
        background:var(--plate);border:1px solid var(--line);backdrop-filter:blur(8px);min-height:46px}
   #autoBtn.on{background:linear-gradient(180deg,#eec27a,#c9933a);color:#2a1a05}
+  #lockHint{position:fixed;left:50%;transform:translateX(-50%);z-index:12;pointer-events:none;
+       top:calc(max(14px,env(safe-area-inset-top)) + 86px);
+       padding:9px 18px;border-radius:999px;font-size:14.5px;font-weight:800;text-align:center;white-space:nowrap;
+       background:var(--plate);border:1px solid var(--line);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+       opacity:0;transition:opacity .3s;max-width:94vw}
+  #lockHint.show{opacity:1}
+  #cross{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;
+       background:rgba(255,226,161,.92);box-shadow:0 0 0 1.5px rgba(42,26,5,.55);z-index:12;pointer-events:none;display:none}
+  body.locked #cross{display:block}
+  body.locked,body.locked *{cursor:none!important}
+  @media (pointer:coarse){ #lockHint{display:none} }
   .pulse{animation:pl 1s ease-in-out infinite}
   @keyframes pl{0%,100%{box-shadow:0 0 0 0 rgba(227,180,92,.0)}50%{box-shadow:0 0 0 12px rgba(227,180,92,.45)}}
   #dock{justify-content:center}
@@ -153,6 +164,8 @@
 <div id="joy" aria-label="عصاية التحكم"><div id="joyKnob"></div></div>
 <button id="actBtn" type="button">اكسر<small>من الجبل</small></button>
 <button id="autoBtn" type="button">ودّيني للهدف</button>
+<div id="lockHint">اضغط ملء الشاشة عشان تلف الكاميرا بالتاتش</div>
+<div id="cross"></div>
 
 <div id="dock">
   <div id="controls">
@@ -585,6 +598,17 @@ var animators=[]; /* دوال تحديث: fn(t, dt) */
 var world=new THREE.Group(); scene.add(world);
 function shadowed(mesh, cast, receive){
   mesh.castShadow=cast!==false; mesh.receiveShadow=receive!==false; return mesh;
+}
+/* المساعدون مخفيين في البداية: اللاعب لوحده، وكل مساعد يظهر لما تشتريه.
+   need = مستوى التطوير اللي عنده يظهر (من غير need بياخد الرقم اللي بعده بالترتيب) */
+var helperPool={worker:[],donkey:[],foreman:[],sled:[],ship:[]};
+var helperSeq={};
+function regHelper(kind,obj,need){
+  var objs=Array.isArray(obj)?obj:[obj];
+  objs.forEach(function(o){ o.visible=false; });
+  if(need==null){ helperSeq[kind]=(helperSeq[kind]||0)+1; need=helperSeq[kind]; }
+  helperPool[kind].push({objs:objs,need:need});
+  return obj;
 }
 
 /* ============================== الأرض والكثبان ============================== */
@@ -1124,9 +1148,10 @@ function scaffold(x,y,z,w,h,d,ry){
   world.add(g);
   return g;
 }
-scaffold(30.5,0,8,7,17.5,3.4,Math.PI/2);            /* ضد الوجه الشرقي */
+regHelper('sled',scaffold(30.5,0,8,7,17.5,3.4,Math.PI/2),1); /* ضد الوجه الشرقي — مع الزحافة والرافعة */
 var topScaffold=scaffold(PYR.x+8.6,0.5,PYR.z+6,6.5,6.2,3,0); /* على قمة البناء الحالي */
-scaffold(-52,0,34,8,9.5,3.4,Math.PI/2);             /* المحجر */
+regHelper('sled',topScaffold,1);
+regHelper('worker',scaffold(-52,0,34,8,9.5,3.4,Math.PI/2),1); /* سقالة المحجر — مع أول عامل */
 
 /* ============================== المحجر ============================== */
 (function buildQuarry(){
@@ -1565,7 +1590,7 @@ function placeWorker(w,x,y,z,ry){
 }
 
 /* ---- فريق شدّ الزحافة على المنحدر ---- */
-var sledGroup=new THREE.Group(); world.add(sledGroup);
+var sledGroup=new THREE.Group(); world.add(sledGroup); regHelper('sled',sledGroup,1);
 var sledBlock;
 (function buildSled(){
   [-1.55,1.55].forEach(function(x){
@@ -1589,12 +1614,14 @@ var sledBlock;
 var haulTeam=[];
 for(var ht=0;ht<6;ht++){
   var hw=makeWorker({band:pick(BAND_COLS)});
-  world.add(hw.group);
+  world.add(hw.group); regHelper('sled',hw.group,1);
   haulTeam.push(hw);
 }
 var haulRopes=haulTeam.map(function(){ return makeBeam(0.045); });
+haulRopes.forEach(function(r){ regHelper('sled',r,1); });
 var haulState={s:0.32,mode:'up',timer:0,phase:0,puffT:0};
 animators.push(function(t,dt){
+  if(!sledGroup.visible){ haulRopes.forEach(function(r){ r.visible=false; }); return; }
   var st=haulState;
   var heave=0.72+0.5*Math.max(0,Math.sin(t*2.05));
   if(st.mode==='up'){
@@ -1654,7 +1681,7 @@ animators.push(function(t,dt){
 var TOP_Y=0.6;
 var craneBase=new THREE.Vector3(-1,TOP_Y,PYR.z-1.5);
 var craneGroup=new THREE.Group();
-craneGroup.position.copy(craneBase); world.add(craneGroup);
+craneGroup.position.copy(craneBase); world.add(craneGroup); regHelper('sled',craneGroup,1);
 var craneTipLocal=new THREE.Vector3(0,8.7,6.4);
 (function buildCrane(){
   function pole(a,b,r,mat){
@@ -1698,18 +1725,21 @@ var topStackBlocks=[];
   b2.position.set(px-2.6,TOP_Y+0.74,pz+1.2);   b2.rotation.y=0.4;
   shadowed(b2); world.add(b2); topStackBlocks.push(b2);
 })();
+topStackBlocks.forEach(function(b){ regHelper('sled',b,1); });
 var craneBlock=new THREE.Mesh(blockGeo,MAT.limestone);
-craneBlock.scale.set(0.96,0.96,0.96); shadowed(craneBlock); world.add(craneBlock);
-var craneRope=makeBeam(0.05);
-var cranePullRope=makeBeam(0.045);
+craneBlock.scale.set(0.96,0.96,0.96); shadowed(craneBlock); world.add(craneBlock); regHelper('sled',craneBlock,1);
+var craneRope=makeBeam(0.05); regHelper('sled',craneRope,1);
+var cranePullRope=makeBeam(0.045); regHelper('sled',cranePullRope,1);
 var pullers=[];
 for(var pl=0;pl<3;pl++){
   var pw=makeWorker({});
   placeWorker(pw, craneBase.x+3.4+pl*0.4, TOP_Y, craneBase.z-4.6-pl*1.15, Math.PI*0.82);
+  regHelper('sled',pw.group,1);
   pullers.push(pw);
 }
 var guide=makeWorker({band:0xd9a441});
 placeWorker(guide, craneBase.x-5.6, TOP_Y, craneBase.z+5.4, 2.5);
+regHelper('sled',guide.group,1);
 var craneState={t:4};
 animators.push(function(t,dt){
   if(!craneGroup.visible){ craneBlock.visible=false; craneRope.visible=false; cranePullRope.visible=false; return; }
@@ -1796,6 +1826,7 @@ function hammerWorker(x,z,ry,ph){
   w.armR.el.add(hammer);
   var lastCycle=0;
   animators.push(function(t){
+    if(!w.group.visible) return;
     var cyc=((t*0.62+ph)%1);
     var swing=cyc<0.55? smooth(cyc/0.55) : 1-smooth((cyc-0.55)/0.16);
     if(cyc<lastCycle) spawnPuff(x+Math.sin(ry)*1.1,groundHeight(x,z)+1.15,z+Math.cos(ry)*1.1,1.15,0.9);
@@ -1812,18 +1843,20 @@ function hammerWorker(x,z,ry,ph){
   });
   return w;
 }
-hammerWorker(-47.6,20.6,2.5,0);
-hammerWorker(-46.4,24.2,-2.2,0.47);
+regHelper('worker',hammerWorker(-47.6,20.6,2.5,0).group);
+regHelper('worker',hammerWorker(-46.4,24.2,-2.2,0.47).group);
 (function chiselWorker(){
   var w=makeWorker({});
   var x=-48.6,z=17.4;
   placeWorker(w,x,groundHeight(x,z),z,2.9);
+  regHelper('worker',w.group);
   var chisel=new THREE.Mesh(new THREE.CylinderGeometry(0.025,0.04,0.34,7),MAT.bronze);
   chisel.position.set(0,-0.36,0.1); chisel.rotation.x=1.1;
   w.armL.el.add(chisel);
   var mallet=makeHammer(); mallet.scale.setScalar(0.72);
   mallet.position.set(0,-0.34,0.05); w.armR.el.add(mallet);
   animators.push(function(t){
+    if(!w.group.visible) return;
     w.hips.position.y=0.52;
     w.legL.hip.rotation.x=-1.85; w.legL.knee.rotation.x=2.25;
     w.legR.hip.rotation.x=-0.5; w.legR.knee.rotation.x=1.9;
@@ -1860,6 +1893,7 @@ function pathCarrier(points,speed,load,ph){
   var len=curve.getLength();
   var dist=ph*len;
   animators.push(function(t,dt){
+    if(!w.group.visible) return;
     dist=(dist+dt*speed)%len;
     var u=dist/len;
     var pos=curve.getPointAt(u), tan=curve.getTangentAt(u);
@@ -1875,20 +1909,22 @@ function pathCarrier(points,speed,load,ph){
   });
   return w;
 }
-pathCarrier([[-44,16],[-30,26],[-17,33],[-24,40],[-38,34],[-47,26]],2.15,'basket',0.15);
-pathCarrier([[44,40],[30,52],[8,62],[-14,58],[-30,50],[-8,44],[22,40]],2.0,'jar',0.55);
-pathCarrier([[46,18],[30,20],[17,27],[26,36],[42,33]],2.25,'basket',0.8);
+regHelper('worker',pathCarrier([[-44,16],[-30,26],[-17,33],[-24,40],[-38,34],[-47,26]],2.15,'basket',0.15).group);
+regHelper('worker',pathCarrier([[44,40],[30,52],[8,62],[-14,58],[-30,50],[-8,44],[22,40]],2.0,'jar',0.55).group);
+regHelper('worker',pathCarrier([[46,18],[30,20],[17,27],[26,36],[42,33]],2.25,'basket',0.8).group);
 
 /* ---- المشرف والكاتب ---- */
 (function overseerScribe(){
   var ov=makeWorker({nemes:true,collar:MAT.gold,kiltMat:MAT.linen,scale:1.04});
   placeWorker(ov,24.5,0,33,Math.PI+0.35);
+  regHelper('foreman',ov.group,1);
   var staff=new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.045,2.05,8),MAT.woodDark);
   staff.position.set(0,-0.75,0.06);
   var staffTop=new THREE.Mesh(new THREE.SphereGeometry(0.085,10,9),MAT.gold);
   staffTop.position.y=0.32; staff.add(staffTop);
   ov.armR.el.add(staff);
   animators.push(function(t){
+    if(!ov.group.visible) return;
     poseIdle(ov,t,1.2);
     ov.armR.sh.rotation.x=-0.32; ov.armR.el.rotation.x=-0.5;
     var gest=Math.max(0,Math.sin(t*0.42));
@@ -1903,10 +1939,12 @@ pathCarrier([[46,18],[30,20],[17,27],[26,36],[42,33]],2.25,'basket',0.8);
     std({map:weaveTex('#c2a15e','#96763c',18,null),roughness:1,env:0.1}));
   mat.position.set(26.6,0.04,35.4); mat.rotation.y=Math.PI-0.5;
   mat.receiveShadow=true; world.add(mat);
+  regHelper('foreman',[sc.group,mat],1);
   var papyrus=new THREE.Mesh(new THREE.PlaneGeometry(0.62,0.44),MAT.white);
   papyrus.rotation.x=-Math.PI/2.6; papyrus.position.set(0,0.34,0.42);
   sc.torso.add(papyrus);
   animators.push(function(t){
+    if(!sc.group.visible) return;
     sc.hips.position.y=0.34;
     sc.legL.hip.rotation.x=-1.5; sc.legL.hip.rotation.z=-0.85; sc.legL.knee.rotation.x=2.35;
     sc.legR.hip.rotation.x=-1.5; sc.legR.hip.rotation.z=0.85; sc.legR.knee.rotation.x=2.35;
@@ -1923,10 +1961,12 @@ pathCarrier([[46,18],[30,20],[17,27],[26,36],[42,33]],2.25,'basket',0.8);
 (function dockWorker(){
   var w=makeWorker({});
   placeWorker(w,44.5,0.15,29.5,-1.2);
+  regHelper('worker',w.group);
   var mini=new THREE.Mesh(blockGeo,MAT.limestone);
   mini.scale.setScalar(0.34); mini.position.set(0,0.5,0.42);
   shadowed(mini); w.torso.add(mini);
   animators.push(function(t){
+    if(!w.group.visible) return;
     var cyc=(t*0.24)%1;
     var lift=cyc<0.4? smooth(cyc/0.4) : (cyc<0.62?1:1-smooth((cyc-0.62)/0.38));
     w.torso.rotation.x=lerp(0.78,0.08,lift);
@@ -1944,10 +1984,12 @@ pathCarrier([[46,18],[30,20],[17,27],[26,36],[42,33]],2.25,'basket',0.8);
   var w=makeWorker({hair:true});
   var x=-36.9,z=53.4;
   placeWorker(w,x,groundHeight(x,z),z,-2.2);
+  regHelper('worker',w.group);
   var stick=new THREE.Mesh(new THREE.CylinderGeometry(0.028,0.035,1.15,7),MAT.woodDark);
   stick.position.set(0,-0.5,0.12); stick.rotation.x=0.5;
   w.armR.el.add(stick);
   animators.push(function(t){
+    if(!w.group.visible) return;
     w.hips.position.y=0.46;
     w.legL.hip.rotation.x=-1.9; w.legL.knee.rotation.x=2.3;
     w.legR.hip.rotation.x=-0.42; w.legR.knee.rotation.x=1.85;
@@ -2082,6 +2124,8 @@ function donkeyOnPath(donkey,points,speed,ph){
   }),true,'catmullrom',0.4);
   var len=curve.getLength(), dist=ph*len, puffT=rr(0,2);
   animators.push(function(t,dt){
+    if(!donkey.group.visible){ if(donkey.cart) donkey.cart.visible=false; return; }
+    if(donkey.cart) donkey.cart.visible=true;
     dist=(dist+dt*speed)%len;
     var pos=curve.getPointAt(dist/len), tan=curve.getTangentAt(dist/len);
     var gy=groundHeight(pos.x,pos.z);
@@ -2114,8 +2158,10 @@ function donkeyOnPath(donkey,points,speed,ph){
     if(puffT>2.6){ puffT=0; spawnPuff(pos.x,gy+0.3,pos.z,1.15,1.3); }
   });
 }
-donkeyOnPath(makeDonkey(true),[[47,15],[31,17.5],[18,23],[15,34],[27,44],[43,40],[49,28]],2.5,0.1);
-donkeyOnPath(makeDonkey(false),[[-42,20],[-28,30],[-15,36],[-9,46],[-22,50],[-38,42],[-46,31]],2.7,0.6);
+var ambDonkey1=makeDonkey(true); regHelper('donkey',[ambDonkey1.group,ambDonkey1.cart]);
+donkeyOnPath(ambDonkey1,[[47,15],[31,17.5],[18,23],[15,34],[27,44],[43,40],[49,28]],2.5,0.1);
+var ambDonkey2=makeDonkey(false); regHelper('donkey',ambDonkey2.group);
+donkeyOnPath(ambDonkey2,[[-42,20],[-28,30],[-15,36],[-9,46],[-22,50],[-38,42],[-46,31]],2.7,0.6);
 
 /* ============================== مراكب النيل ============================== */
 function poleIn(group,a,b,r,mat){
@@ -2229,6 +2275,7 @@ function makeBoat(scale,canopy){
 function boatJourney(boat,lane,dir,speed,startZ,ph){
   var z=startZ;
   animators.push(function(t,dt){
+    if(!boat.group.visible) return;
     z+=dir*speed*dt;
     if(z>185)z=-185; if(z<-185)z=185;
     boat.group.position.set(lane+Math.sin(t*0.11+ph)*2.2,-0.42+Math.sin(t*0.85+ph)*0.09,z);
@@ -2249,9 +2296,9 @@ function boatJourney(boat,lane,dir,speed,startZ,ph){
     w.head.rotation.y=Math.sin(t*0.33+ph)*0.55;
   });
 }
-boatJourney(makeBoat(1.12,true),76,1,3.1,-58,0);
-boatJourney(makeBoat(0.92,false),95,-1,2.55,74,2.4);
-boatJourney(makeBoat(0.8,false),86,1,2.2,138,4.6);
+var ambBoat1=makeBoat(1.12,true); regHelper('ship',ambBoat1.group); boatJourney(ambBoat1,76,1,3.1,-58,0);
+var ambBoat2=makeBoat(0.92,false); regHelper('ship',ambBoat2.group); boatJourney(ambBoat2,95,-1,2.55,74,2.4);
+var ambBoat3=makeBoat(0.8,false); regHelper('ship',ambBoat3.group); boatJourney(ambBoat3,86,1,2.2,138,4.6);
 
 /* ============================== طيور وغبار هوائي ============================== */
 (function birds(){
@@ -2524,7 +2571,7 @@ function updateGrowth(){
   TOP_Y=pyramidTopY+0.1;
   craneBase.y=TOP_Y;
   craneGroup.position.y=TOP_Y;
-  var craneOn=frac<0.97;
+  var craneOn=frac<0.97&&lvl.sled>0; /* الرافعة وفريقها بس بعد ما تشتري الزحافة والرافعة */
   craneGroup.visible=craneOn;
   topStackBlocks.forEach(function(b){ b.position.y=TOP_Y+0.74; b.visible=craneOn; });
   pullers.forEach(function(w){ w.group.position.y=TOP_Y; w.group.visible=craneOn; });
@@ -2571,7 +2618,7 @@ var convBlocks=[];
   });
 })();
 var extraBoat=makeBoat(1.28,true);
-extraBoat.group.visible=false;
+regHelper('ship',extraBoat.group);
 boatJourney(extraBoat,67,1,4.2,10,1.3);
 
 /* ---------- اللاعب ---------- */
@@ -2606,6 +2653,65 @@ function toast(msg,ms){
   if(toastTimer)clearTimeout(toastTimer);
   toastTimer=setTimeout(function(){el.toast.style.opacity='0';},ms||1900);
 }
+/* ---------- قفل المؤشر: ملء الشاشة يخفي المؤشر، وحركة التاتش تلف الكاميرا ---------- */
+var lockHint=document.getElementById('lockHint');
+var lockWanted=false, lockFailed=false, lockHintTimer=null, lockPendingUntil=0;
+var finePointer=!!(window.matchMedia&&window.matchMedia('(pointer:fine)').matches);
+function isLocked(){ return document.pointerLockElement===renderer.domElement; }
+function updateLockHint(){
+  if(!finePointer){ lockHint.classList.remove('show'); return; }
+  if(lockHintTimer){ clearTimeout(lockHintTimer); lockHintTimer=null; }
+  if(el.shop.classList.contains('open')){ lockHint.classList.remove('show'); return; }
+  if(isLocked()){
+    lockHint.textContent='حرّك التاتش عشان تلف • دوس أو E للكسر • B للتطويرات • Esc للخروج';
+    lockHint.classList.add('show');
+    lockHintTimer=setTimeout(function(){ lockHint.classList.remove('show'); },4200);
+  }else{
+    lockHint.textContent=lockFailed?
+      'اسحب بالماوس عشان تلف — ولو فتحت اللعبة في صفحة لوحدها، ملء الشاشة هيقفل المؤشر وتلف بالتاتش':
+      (fsElement()?'دوس على الشاشة عشان تقفل المؤشر وتلف بالتاتش':'اضغط ملء الشاشة عشان تلف الكاميرا بالتاتش');
+    lockHint.classList.add('show');
+  }
+}
+function requestLock(){
+  if(!finePointer||isLocked()||el.shop.classList.contains('open')) return;
+  var now=performance.now();
+  if(now<lockPendingUntil) return; /* طلب قفل شغال بالفعل */
+  lockPendingUntil=now+900;
+  lockFailed=false;
+  var dom=renderer.domElement;
+  if(!dom.requestPointerLock){ lockFailed=true; lockPendingUntil=0; updateLockHint(); return; }
+  function fail(){ lockFailed=true; lockPendingUntil=0; updateLockHint(); }
+  try{
+    var p=dom.requestPointerLock({unadjustedMovement:true});
+    if(p&&p.catch) p.catch(function(){
+      try{ var p2=dom.requestPointerLock(); if(p2&&p2.catch) p2.catch(fail); }
+      catch(e){ fail(); }
+    });
+  }catch(e){
+    try{ var p3=dom.requestPointerLock(); if(p3&&p3.catch) p3.catch(fail); }
+    catch(e2){ fail(); }
+  }
+}
+document.addEventListener('pointerlockchange',function(){
+  document.body.classList.toggle('locked',isLocked());
+  if(isLocked()){ lockFailed=false; lockPendingUntil=0; }
+  updateFsLabel(); updateLockHint();
+});
+document.addEventListener('pointerlockerror',function(){ lockFailed=true; lockPendingUntil=0; updateLockHint(); });
+/* من غير ما تدوس أي زرار: حرّك التاتش يمين الشاشة تحود يمين، وشمال تحود شمال */
+document.addEventListener('mousemove',function(e){
+  if(!isLocked()) return;
+  var mx=clamp(e.movementX||0,-140,140), my=clamp(e.movementY||0,-140,140);
+  P.yaw-=mx*0.0028;
+  P.pitch=clamp(P.pitch+my*0.0024,0.08,1.15);
+});
+document.addEventListener('mousedown',function(e){
+  if(!isLocked()||e.button!==0) return;
+  ensureAudio();
+  cutLatch=!cutLatch; actionHeld=cutLatch;
+  el.actBtn.classList.toggle('held',cutLatch);
+});
 function distTo(t){ return Math.hypot(P.x-t.x,P.z-t.z); }
 function updateHUD(){
   el.stoneCount.textContent=fmt(Math.min(stones,GOAL));
@@ -2617,7 +2723,7 @@ function updateHUD(){
   /* التوجيه */
   var main,sub,target;
   if(carry>=CAPS[lvl.bag]){ target=DELIVER; main='شيلتك مليانة! ودّيها لمربع الهرم'; sub='حط الحجر في المربع عند العلامة الخضراء وخد الدهب'; }
-  else if(distTo(QUARRY)<=QUARRY.r&&carry<CAPS[lvl.bag]){ target=QUARRY; main='اكسر من الجبل'; sub='دوس زرار «اكسر» مرة واحدة وهو هيكمّل لحد ما الشيلة تتملي'; }
+  else if(distTo(QUARRY)<=QUARRY.r&&carry<CAPS[lvl.bag]){ target=QUARRY; main='اكسر من الجبل'; sub='دوس «اكسر» أو E مرة واحدة وهو هيكمّل لحد ما الشيلة تتملي'; }
   else if(carry>0){ target=DELIVER; main='شيل الحجر ووديه لمربع الهرم'; sub='اتبع العلامة الخضراء — أو كمّل كسر من الجبل الأول'; }
   else{ target=QUARRY; main='روح اكسر من الجبل'; sub='اتبع العلامة الذهبية — واسحب صباعك على الشاشة عشان تلف الكاميرا'; }
   var d=Math.round(distTo(target));
@@ -2645,15 +2751,26 @@ function renderShop(){
   });
   updateHUD();
 }
+function refreshHelpers(){
+  Object.keys(helperPool).forEach(function(kind){
+    helperPool[kind].forEach(function(entry){
+      var on=(lvl[kind]||0)>=entry.need;
+      entry.objs.forEach(function(o){ o.visible=on; });
+    });
+  });
+  conveyor.visible=lvl.conv>0;
+}
 function spawnVisible(id){
-  if(id==='worker'&&lvl.worker<=8){
+  /* أول المساعدين بيظهروا من الطاقم المخفي، والزيادة بيتولدوا جداد */
+  if(id==='worker'&&lvl.worker>8&&lvl.worker<=14){
     pathCarrier([[-48,24],[-32,38],[-10,42],[6,36],[17,30],[2,40],[-20,44],[-38,32]],
-      2.7,'basket',Math.random());
-  }else if(id==='donkey'&&lvl.donkey<=4){
+      2.7,'basket',(lvl.worker*0.17)%1);
+  }else if(id==='donkey'&&lvl.donkey>2&&lvl.donkey<=6){
     donkeyOnPath(makeDonkey(lvl.donkey%2===0),
-      [[-46,26],[-30,40],[-12,44],[4,38],[17,31],[0,42],[-22,46],[-40,34]],3.0,Math.random());
-  }else if(id==='conv'){ conveyor.visible=true; }
-  else if(id==='ship'){ extraBoat.group.visible=true; }
+      [[-46,26],[-30,40],[-12,44],[4,38],[17,31],[0,42],[-22,46],[-40,34]],3.0,(lvl.donkey*0.23)%1);
+  }
+  refreshHelpers();
+  updateGrowth(); /* الرافعة والسقالات حسب مرحلة الهرم كمان */
 }
 function buy(u){
   var cost=upCost(u);
@@ -2664,14 +2781,20 @@ function buy(u){
   toast(u.name+' — مستوى '+lvl[u.id]);
   renderShop();
 }
-el.shopBtn.addEventListener('click',function(){
+function openShop(){
   ensureAudio();
-  el.shop.classList.toggle('open');
-  if(el.shop.classList.contains('open')) renderShop(); else updateHUD();
-});
-document.getElementById('shopClose').addEventListener('click',function(){
+  el.shop.classList.add('open'); renderShop();
+  if(isLocked()&&document.exitPointerLock) document.exitPointerLock(); /* عشان تعرف تدوس على الشراء */
+  updateLockHint();
+}
+function closeShop(){
   el.shop.classList.remove('open'); updateHUD();
+  if(lockWanted&&fsElement()) requestLock(); else updateLockHint();
+}
+el.shopBtn.addEventListener('click',function(){
+  if(el.shop.classList.contains('open')) closeShop(); else openShop();
 });
+document.getElementById('shopClose').addEventListener('click',closeShop);
 el.soundBtn.addEventListener('click',function(){
   soundOn=!soundOn;
   el.soundBtn.textContent=soundOn?'الصوت: شغّال':'الصوت: ساكت';
@@ -2685,11 +2808,21 @@ function fsSupported(){
   return !!(d.requestFullscreen||d.webkitRequestFullscreen);
 }
 function updateFsLabel(){
-  fsBtn.textContent=fsElement()?'⛶ اخرج من ملء الشاشة':'⛶ ملء الشاشة';
+  fsBtn.textContent=fsElement()?
+    ((finePointer&&!isLocked())?'⛶ اقفل المؤشر ولف بالتاتش':'⛶ اخرج من ملء الشاشة'):
+    '⛶ ملء الشاشة';
+}
+function fsFail(){
+  lockWanted=false;
+  toast('المتصفح رفض ملء الشاشة هنا — جرّب تفتح اللعبة في متصفح التلفون',3200);
+  updateLockHint();
 }
 fsBtn.addEventListener('click',function(){
   ensureAudio();
   if(fsElement()){
+    if(finePointer&&!isLocked()){ lockWanted=true; requestLock(); return; }
+    lockWanted=false;
+    if(isLocked()&&document.exitPointerLock) document.exitPointerLock();
     var ex=document.exitFullscreen||document.webkitExitFullscreen;
     if(ex){ var pr=ex.call(document); if(pr&&pr.catch) pr.catch(function(){}); }
     return;
@@ -2698,33 +2831,49 @@ fsBtn.addEventListener('click',function(){
     toast('ملء الشاشة مش مدعوم في المتصفح ده — لفّ التلفون بالعرض وهتكبر اللعبة',3200);
     return;
   }
+  lockWanted=true; /* ملء الشاشة + قفل المؤشر: تلف بالتاتش من غير ما تدوس */
   var d=document.documentElement;
+  function afterFs(){ updateFsLabel(); onResize(); requestLock(); updateLockHint(); }
   try{
     var req=d.requestFullscreen?d.requestFullscreen({navigationUI:'hide'}):d.webkitRequestFullscreen();
-    if(req&&req.catch) req.catch(function(){
-      try{ var r2=d.requestFullscreen(); if(r2&&r2.catch) r2.catch(function(){
-        toast('المتصفح رفض ملء الشاشة هنا — جرّب تفتح اللعبة في متصفح التلفون',3200);
-      }); }catch(e2){
-        toast('المتصفح رفض ملء الشاشة هنا — جرّب تفتح اللعبة في متصفح التلفون',3200);
-      }
-    });
+    if(req&&req.then){
+      req.then(afterFs).catch(function(){
+        try{
+          var r2=d.requestFullscreen();
+          if(r2&&r2.then) r2.then(afterFs).catch(fsFail); else afterFs();
+        }catch(e2){ fsFail(); }
+      });
+    }else setTimeout(afterFs,60);
   }catch(e){
-    try{ d.webkitRequestFullscreen(); }catch(e3){
+    try{ d.webkitRequestFullscreen(); setTimeout(afterFs,60); }
+    catch(e3){
+      lockWanted=false;
       toast('ملء الشاشة مش متاح هنا — لفّ التلفون بالعرض وهتكبر اللعبة',3200);
     }
   }
 });
-document.addEventListener('fullscreenchange',function(){ updateFsLabel(); onResize(); });
-document.addEventListener('webkitfullscreenchange',function(){ updateFsLabel(); onResize(); });
+function onFsChange(){
+  if(!fsElement()){
+    lockWanted=false;
+    if(isLocked()&&document.exitPointerLock) document.exitPointerLock();
+  }
+  updateFsLabel(); onResize();
+  if(fsElement()&&lockWanted) requestLock();
+  updateLockHint();
+}
+document.addEventListener('fullscreenchange',onFsChange);
+document.addEventListener('webkitfullscreenchange',onFsChange);
 document.getElementById('resetBtn').addEventListener('click',function(){ el.resetBox.classList.add('open'); });
 document.getElementById('resetNo').addEventListener('click',function(){ el.resetBox.classList.remove('open'); });
 document.getElementById('resetYes').addEventListener('click',function(){ location.reload(); });
 document.getElementById('winResetBtn').addEventListener('click',function(){ location.reload(); });
 document.getElementById('keepBtn').addEventListener('click',function(){
   el.winBox.classList.remove('open'); el.confetti.style.display='none';
+  if(lockWanted&&fsElement()) requestLock();
 });
 function celebrate(){
   sndWin();
+  if(isLocked()&&document.exitPointerLock) document.exitPointerLock();
   el.winBox.classList.add('open');
   el.confetti.innerHTML=''; el.confetti.style.display='block';
   var cols=['#e3b45c','#b3402a','#2456a6','#2e7f6e','#f2ead8'];
@@ -2751,6 +2900,7 @@ window.addEventListener('keydown',function(e){
   keys[e.code]=true;
   if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].indexOf(e.code)>=0) e.preventDefault();
   if(e.code==='Space'||e.code==='KeyE'){ if(!e.repeat){cutLatch=!cutLatch;} actionHeld=true; ensureAudio(); }
+  if(e.code==='KeyB'&&!e.repeat){ if(el.shop.classList.contains('open')) closeShop(); else openShop(); }
 });
 window.addEventListener('keyup',function(e){
   keys[e.code]=false;
@@ -2812,10 +2962,12 @@ bindHold(el.actBtn);
   document.addEventListener('gesturestart',function(e){ e.preventDefault(); });
   dom.addEventListener('pointerdown',function(e){
     ensureAudio();
+    if(fsElement()&&!isLocked()&&e.pointerType==='mouse'){ lockWanted=true; requestLock(); }
     pointers[e.pointerId]={x:e.clientX,y:e.clientY};
     try{ dom.setPointerCapture(e.pointerId); }catch(err){}
   });
   dom.addEventListener('pointermove',function(e){
+    if(isLocked()) return; /* حركة التاتش لوحدها بتلف الكاميرا */
     var p=pointers[e.pointerId];
     if(!p) return;
     if(e.cancelable) e.preventDefault();
@@ -3017,10 +3169,21 @@ animators.push(function(t,dt){
   }
   camera.lookAt(P.x+fx*2.2,gy+2.3,P.z+fz*2.2);
 });
+refreshHelpers(); /* البداية: اللاعب لوحده، مفيش ناس ولا حيوانات */
 updateGrowth();
 updateHUD();
 renderShop();
 el.shop.classList.remove('open');
+updateFsLabel();
+updateLockHint();
+window.__millionStones={P:P,lvl:lvl,
+  state:function(){ return {stones:stones,gold:gold,carry:carry,yaw:P.yaw,pitch:P.pitch,
+    locked:isLocked(),fs:!!fsElement()}; },
+  addGold:function(n){ gold+=n; updateHUD(); if(el.shop.classList.contains('open')) renderShop(); },
+  buy:function(id){ for(var i=0;i<UPS.length;i++) if(UPS[i].id===id){ buy(UPS[i]); return lvl[id]; } return -1; },
+  helpers:function(){ var out={}; Object.keys(helperPool).forEach(function(k){
+    out[k]=helperPool[k].map(function(e){ return {need:e.need,visible:e.objs[0].visible}; }); }); return out; }
+};
 
 /* ============================== جودة وحلقة الرسم ============================== */
 var composer=null, bloomPass=null;
